@@ -1,0 +1,50 @@
+name: Bug report
+description: Report a bug using Sunbird with Ageha
+labels: [bug]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened
+      description: Describe the issue, steps to reproduce, and a list of installed plugins (if relevant).
+    validations:
+      required: true
+
+  - type: input
+    id: module_version
+    attributes:
+      label: Ageha version
+      placeholder: e.g. 0.1.0+...
+    validations:
+      required: true
+
+  - type: input
+    id: discord_version
+    attributes:
+      label: Discord Alpha version
+      placeholder: e.g. 359.11 (359211)
+    validations:
+      required: true
+
+  - type: input
+    id: xposed
+    attributes:
+      label: Xposed framework and version
+      placeholder: e.g. LSPosed 2.2.3
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: Android version and ABI
+      placeholder: e.g. Android 15, arm64-v8a
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant Xposed logs, logcat output (tags `Ageha` / `phoenix`), and Sunbird console entries. Watch out for any personally identifiable information (messages, usernames, credentials, etc).
+      render: text

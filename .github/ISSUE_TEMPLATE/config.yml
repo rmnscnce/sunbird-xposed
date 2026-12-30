@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Sunbird upstream issues
+    url: https://github.com/sunbird-tools/sunbird/issues
+    about: Only for bugs confirmed to reproduce on official Sunbird builds (not specific to Ageha).

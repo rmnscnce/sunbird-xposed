@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Ageha</string>
+    <string name="module_description">Loads Sunbird into unmodified Discord Alpha (Phoenix) without repatching the APK. Report Xposed loader issues to sunbird-xposed first before Sunbird upstream.</string>
+</resources>

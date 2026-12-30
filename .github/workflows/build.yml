@@ -1,0 +1,152 @@
+name: Build
+
+on:
+  push:
+    branches: [trunk]
+  pull_request:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Sunbird asset channel
+        type: choice
+        options: [stable, prerelease]
+        default: stable
+      publish:
+        description: Publish a GitHub Release
+        type: boolean
+        default: true
+      force:
+        description: Rebuild even if the release tag already exists
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  ANDROID_BUILD_TOOLS: 36.1.0
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CHANNEL: ${{ inputs.channel || 'stable' }}
+      FORCE: ${{ inputs.force || false }}
+      SHOULD_PUBLISH: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check upstream version
+        id: upstream
+        run: |
+          wrapper="$(sed -n 's/^wrapper\.version=//p' gradle.properties)"
+          url="https://assets.sunbird.tools"
+          [ "$CHANNEL" = "prerelease" ] && url="$url/prerelease"
+          loader="$(curl -sf "$url/version.json" | jq -er '.loader')"
+          tag="v${wrapper}-${loader}"
+          version_name="${wrapper}+${loader}"
+          {
+            echo "loader=$loader"
+            echo "version_name=$version_name"
+            echo "tag=$tag"
+          } >> "$GITHUB_OUTPUT"
+          skip=false
+          if [ "$SHOULD_PUBLISH" = "true" ] && [ "$FORCE" != "true" ]; then
+            sha="$(printf '%s' "$loader" | sed -n 's/^[0-9.]*-\([0-9a-f]\{7,\}\).*/\1/p')"
+            [ -n "$sha" ] || { echo "::error::Could not parse commit SHA from $loader"; exit 1; }
+            # e1d464ed descends from 1abaa77b, so checking it covers both required upstream commits.
+            status="$(curl -sf -H "Authorization: Bearer $GH_TOKEN" \
+              "https://api.github.com/repos/sunbird-tools/sunbird/compare/e1d464ed99d0a7f94cde37644c650d9a3c8de31a...${sha}" \
+              | jq -r '.status')"
+            if [ "$status" != "ahead" ] && [ "$status" != "identical" ]; then
+              echo "Upstream $loader ($status) lacks e1d464ed; skipping."
+              skip=true
+            elif gh release view "$tag" >/dev/null 2>&1; then
+              echo "Release $tag already exists; skipping."
+              skip=true
+            fi
+          fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        if: steps.upstream.outputs.skip != 'true'
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        if: steps.upstream.outputs.skip != 'true'
+        run: |
+          if [ ! -d "$ANDROID_HOME/platforms/android-37" ] || [ ! -d "$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "build-tools;$ANDROID_BUILD_TOOLS" >/dev/null
+          fi
+
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.upstream.outputs.skip != 'true'
+
+      - name: Prepare signing keystore
+        if: steps.upstream.outputs.skip != 'true'
+        env:
+          RELENG_KEYSTORE_B64: ${{ secrets.RELENG_KEYSTORE_B64 }}
+          RELENG_STORE_PASSWORD: ${{ secrets.RELENG_STORE_PASSWORD }}
+          RELENG_KEY_ALIAS: ${{ secrets.RELENG_KEY_ALIAS }}
+          RELENG_KEY_PASSWORD: ${{ secrets.RELENG_KEY_PASSWORD }}
+        run: |
+          if [ -z "$RELENG_KEYSTORE_B64" ] || [ -z "$RELENG_STORE_PASSWORD" ] || [ -z "$RELENG_KEY_ALIAS" ] || [ -z "$RELENG_KEY_PASSWORD" ]; then
+            if [ "$SHOULD_PUBLISH" = "true" ]; then
+              echo "::error::Missing RELENG_* signing secrets."
+              exit 1
+            fi
+            exit 0
+          fi
+          keystore="$RUNNER_TEMP/release.jks"
+          printf '%s' "$RELENG_KEYSTORE_B64" | base64 --decode > "$keystore"
+          {
+            echo "ORG_GRADLE_PROJECT_RELEASE_STORE_FILE=$keystore"
+            echo "ORG_GRADLE_PROJECT_RELEASE_STORE_PASSWORD=$RELENG_STORE_PASSWORD"
+            echo "ORG_GRADLE_PROJECT_RELEASE_KEY_ALIAS=$RELENG_KEY_ALIAS"
+            echo "ORG_GRADLE_PROJECT_RELEASE_KEY_PASSWORD=$RELENG_KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      - name: Fetch, test, and build
+        if: steps.upstream.outputs.skip != 'true'
+        run: |
+          ./gradlew fetchSunbird test assembleRelease \
+            -Psunbird.channel="$CHANNEL" \
+            -Psunbird.loader="${{ steps.upstream.outputs.loader }}"
+
+      - name: Verify APK
+        if: steps.upstream.outputs.skip != 'true'
+        run: |
+          bt="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
+          apk="app/build/outputs/apk/release/app-release.apk"
+          "$bt/zipalign" -c -P 16 4 "$apk"
+          "$bt/apksigner" verify --print-certs "$apk"
+          out="sunbird-xposed-${{ steps.upstream.outputs.tag }}.apk"
+          cp "$apk" "$out"
+          echo "apk=$out" >> "$GITHUB_ENV"
+
+      - name: Clean up keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.upstream.outputs.skip != 'true'
+        with:
+          name: sunbird-xposed-${{ steps.upstream.outputs.tag }}
+          path: |
+            ${{ env.apk }}
+            app/build/outputs/mapping/release/mapping.txt
+
+      - name: Publish release
+        if: steps.upstream.outputs.skip != 'true' && env.SHOULD_PUBLISH == 'true'
+        run: |
+          flags=()
+          [ "$CHANNEL" = "prerelease" ] && flags+=(--prerelease)
+          gh release create "${{ steps.upstream.outputs.tag }}" "$apk" \
+            --title "${{ steps.upstream.outputs.version_name }}" \
+            --notes "Bundles upstream Sunbird `${{ steps.upstream.outputs.loader }}` (`$CHANNEL`). Report Xposed-specific issues here before Sunbird upstream." \
+            "${flags[@]}"

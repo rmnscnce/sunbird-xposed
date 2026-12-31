@@ -113,20 +113,24 @@ jobs:
 
       - name: Fetch, test, and build
         if: steps.upstream.outputs.skip != 'true'
+        env:
+          LOADER: ${{ steps.upstream.outputs.loader }}
         run: |
           ./gradlew fetchSunbird test assembleRelease \
             -Psunbird.channel="$CHANNEL" \
-            -Psunbird.loader="${{ steps.upstream.outputs.loader }}"
+            -Psunbird.loader="$LOADER"
 
       - name: Verify APK
         if: steps.upstream.outputs.skip != 'true'
+        env:
+          TAG: ${{ steps.upstream.outputs.tag }}
         run: |
           bt="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
           apk="app/build/outputs/apk/release/app-release.apk"
           "$bt/zipalign" -c -P 16 4 "$apk"
           "$bt/apksigner" verify --print-certs "$apk"
-          out="ageha-${{ steps.upstream.outputs.tag }}.apk"
-          mapping="ageha-${{ steps.upstream.outputs.tag }}.mapping.txt"
+          out="ageha-${TAG}.apk"
+          mapping="ageha-${TAG}.mapping.txt"
           cp "$apk" "$out"
           cp "app/build/outputs/mapping/release/mapping.txt" "$mapping"
           {
@@ -152,10 +156,15 @@ jobs:
 
       - name: Publish release
         if: steps.upstream.outputs.skip != 'true' && env.SHOULD_PUBLISH == 'true'
+        env:
+          TAG: ${{ steps.upstream.outputs.tag }}
+          VERSION_NAME: ${{ steps.upstream.outputs.version_name }}
+          LOADER: ${{ steps.upstream.outputs.loader }}
         run: |
           flags=()
           [ "$CHANNEL" = "prerelease" ] && flags+=(--prerelease)
-          gh release create "${{ steps.upstream.outputs.tag }}" "$apk" \
-            --title "${{ steps.upstream.outputs.version_name }}" \
-            --notes "Bundles upstream Sunbird `${{ steps.upstream.outputs.loader }}` (`$CHANNEL`). Report Xposed-specific issues here before Sunbird upstream." \
+          notes="$(printf 'Bundles upstream Sunbird `%s` (`%s`). Report Xposed-specific issues here before Sunbird upstream.' "$LOADER" "$CHANNEL")"
+          gh release create "$TAG" "$apk" \
+            --title "$VERSION_NAME" \
+            --notes "$notes" \
             "${flags[@]}"

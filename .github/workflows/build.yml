@@ -125,9 +125,14 @@ jobs:
           apk="app/build/outputs/apk/release/app-release.apk"
           "$bt/zipalign" -c -P 16 4 "$apk"
           "$bt/apksigner" verify --print-certs "$apk"
-          out="sunbird-xposed-${{ steps.upstream.outputs.tag }}.apk"
+          out="ageha-${{ steps.upstream.outputs.tag }}.apk"
+          mapping="ageha-${{ steps.upstream.outputs.tag }}.mapping.txt"
           cp "$apk" "$out"
-          echo "apk=$out" >> "$GITHUB_ENV"
+          cp "app/build/outputs/mapping/release/mapping.txt" "$mapping"
+          {
+            echo "apk=$out"
+            echo "mapping=$mapping"
+          } >> "$GITHUB_ENV"
 
       - name: Clean up keystore
         if: always()
@@ -136,10 +141,14 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: steps.upstream.outputs.skip != 'true'
         with:
-          name: sunbird-xposed-${{ steps.upstream.outputs.tag }}
-          path: |
-            ${{ env.apk }}
-            app/build/outputs/mapping/release/mapping.txt
+          archive: false
+          path: ${{ env.apk }}
+
+      - uses: actions/upload-artifact@v7
+        if: steps.upstream.outputs.skip != 'true'
+        with:
+          archive: false
+          path: ${{ env.mapping }}
 
       - name: Publish release
         if: steps.upstream.outputs.skip != 'true' && env.SHOULD_PUBLISH == 'true'
